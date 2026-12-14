@@ -1,4 +1,5 @@
 /** Turns the loose text fragments stored in a PDF into readable text. Pure logic, no DOM. */
+import { roundBox, type Box } from '../highlight/select';
 import { CELL_GAP, dropHeadersAndFooters, toParagraphs, type Line, type PageLines } from './paragraphs';
 
 /** A fragment in page units: x to the right, y down to the text's baseline. */
@@ -32,6 +33,26 @@ export function toLines(fragments: PdfFragment[]): Line[] {
     if (f.endsLine) line = null;
   }
   return lines.map((l) => ({ ...l, text: l.text.replace(/\s+/g, ' ').trim() }));
+}
+
+/** Where the words are. `measure` gives the width of a text; only its proportions matter. */
+export function toWordBoxes(fragments: PdfFragment[], width: number, height: number, measure: (text: string) => number): Box[] {
+  const out: Box[] = [];
+  let open: { right: number; y: number } | null = null; // the last word, when no space followed it
+  for (const f of fragments) {
+    const total = measure(f.text) || 1;
+    for (const m of f.text.matchAll(/\S+/g)) {
+      const x = f.x + (measure(f.text.slice(0, m.index)) / total) * f.width;
+      const w = (measure(m[0]) / total) * f.width;
+      const last = out[out.length - 1];
+      if (m.index === 0 && open && Math.abs(open.y - f.y) < 0.5 * f.size && Math.abs(x - open.right) < 0.15 * f.size) {
+        last[2] = (x + w) / width - last[0]; // a word that the PDF stores in pieces
+      } else out.push([x / width, (f.y - 0.85 * f.size) / height, w / width, (1.1 * f.size) / height]);
+      open = { right: x + w, y: f.y };
+    }
+    if (f.endsLine || /\s$/.test(f.text)) open = null;
+  }
+  return out.map(roundBox);
 }
 
 /** Text of every page, or undefined for pages that have to be recognized from their picture. */

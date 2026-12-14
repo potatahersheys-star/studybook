@@ -23,6 +23,7 @@ Production build: `npm run build`, then `npm run preview`. You can install it as
 - **Generated book:** cover, clickable table of contents, chapter divider pages, and the original pages with their original look.
 - **Reader:** realistic page flips, two-page spreads (single page on small screens), zoom and pan, autoplay (3–30 s per page), and it remembers your last page.
 - **Voice reading:** reads the book aloud from the page you are on and turns the pages by itself, in 8 tones of voice.
+- **Highlighter:** marks text in five colors.
 - **Library:** rename, delete, and export/import books as `.studybook` files to back them up or share them.
 
 ## Controls
@@ -36,7 +37,13 @@ Production build: `npm run build`, then `npm run preview`. You can install it as
 | Pinch (thumb + index): spread / close | Zoom in / out |
 | Hold fist 1 s | Reset zoom |
 
-Keyboard: `←/→` pages, `+/-/0` zoom, `Space` autoplay (or pause the voice), `R` read aloud, `G` gestures, `F` fullscreen, `?` help.
+Keyboard: `←/→` pages, `+/-/0` zoom, `Space` autoplay (or pause the voice), `R` read aloud, `H` highlighter, `G` gestures, `F` fullscreen, `?` help.
+
+## Highlighting
+
+Press 🖍 or `H` in an open book, pick one of five colors and drag across the text. The highlight snaps to whole words. Tap a highlight to change its color or delete it, and press `Ctrl+Z` to undo. Highlights are saved with the book and included in `.studybook` files.
+
+On photos, scans and older books the words are first recognized on your device, which takes a few seconds per page. Away from any text, dragging marks a rectangle.
 
 ## Voice reading
 
@@ -60,6 +67,7 @@ Press 🔊 or `R` in an open book. Change the tone, voice and speed while it rea
 | Gestures | MediaPipe Gesture Recognizer (WASM + model bundled in `public/mediapipe`). Logic lives in `src/gestures/gestureEngine.ts` |
 | Voice | The browser's Web Speech API. Tones live in `src/voice/tones.ts` |
 | Text to read | Saved with each page during import. Pictures are recognized with tesseract.js (bundled in `public/ocr`) |
+| Highlights | Word positions saved during import or found by tesseract.js. Selection logic lives in `src/highlight/select.ts` |
 | Offline | `vite-plugin-pwa` service worker |
 
 To tune gesture sensitivity, edit `TUNING` in `src/gestures/gestureEngine.ts`. To change or add a tone of voice, edit `TONES` in `src/voice/tones.ts`.

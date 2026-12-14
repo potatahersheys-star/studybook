@@ -1,5 +1,6 @@
 /** Turns raw text recognition results into readable text. Pure logic, no DOM. */
 import type { Block, Line as OcrLine, Word } from 'tesseract.js';
+import { roundBox, type Box } from '../highlight/select';
 import { CELL_GAP, dropHeadersAndFooters, LIST_NUMBER, toParagraphs, type Line } from '../import/paragraphs';
 
 /*
@@ -21,6 +22,28 @@ export function ocrToText(blocks: Block[], width: number, height: number): strin
   if (!found.some((l) => l.words.some((w) => w.confidence >= CERTAIN && /\p{L}{3}/u.test(w.text)))) return '';
   const [page] = dropHeadersAndFooters([{ lines: found.flatMap(readLine), width, height }]);
   return toParagraphs(page).join('\n');
+}
+
+/** Where the words are. `angle` is how far the picture was turned to straighten its lines. */
+export function ocrToWords(blocks: Block[], width: number, height: number, angle: number): Box[] {
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  return blocks
+    .flatMap((b) => b.paragraphs.flatMap((p) => p.lines))
+    .flatMap((line) =>
+      line.words
+        .filter((w) => w.confidence >= 10 && /[\p{L}\p{N}]/u.test(w.text))
+        .map(({ bbox }): Box => {
+          // All words get the height of their line, and are turned back around the middle of the page.
+          const w = bbox.x1 - bbox.x0;
+          const h = line.bbox.y1 - line.bbox.y0;
+          const x = (bbox.x0 + bbox.x1 - width) / 2;
+          const y = (line.bbox.y0 + line.bbox.y1 - height) / 2;
+          const cx = width / 2 + x * cos + y * sin;
+          const cy = height / 2 - x * sin + y * cos;
+          return roundBox([(cx - w / 2) / width, (cy - h / 2) / height, w / width, h / height]);
+        }),
+    );
 }
 
 const letters = (words: Word[]) => words.reduce((n, w) => n + (w.text.match(/[\p{L}\p{N}]/gu)?.length ?? 0), 0);

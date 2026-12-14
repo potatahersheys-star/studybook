@@ -13,6 +13,8 @@ const KEYS: [string, string][] = [
   ['+ / − / 0', 'Zoom in / out / reset'],
   ['Space', 'Autoplay on / off, or pause the voice'],
   ['R', 'Read aloud on / off'],
+  ['H', 'Highlighter on / off'],
+  ['Ctrl + Z', 'Undo a highlight'],
   ['G', 'Hand gestures on / off'],
   ['F', 'Fullscreen'],
   ['Home / End', 'First / last page'],
@@ -51,6 +53,13 @@ export default function HelpDialog({ onClose }: { onClose: () => void }) {
         <p className="text-xs text-slate-400 mb-6">
           Photos and scans work too: printed English text is recognized on your device. Voices listed as “online” sound more natural, but they send the
           text of the page to their provider.
+        </p>
+        <h3 className="text-xs uppercase tracking-wider text-slate-400 mb-2">Highlighting (press 🖍)</h3>
+        <p className="text-sm text-slate-300 mb-2">
+          Pick a color and drag across the text. Tap a highlight to change its color or delete it. Highlights are saved by themselves.
+        </p>
+        <p className="text-xs text-slate-400 mb-6">
+          On photos, scans and older books the words are first found on your device, which takes a few seconds per page. Away from any text, dragging marks a rectangle.
         </p>
         <h3 className="text-xs uppercase tracking-wider text-slate-400 mb-2">Keyboard &amp; mouse</h3>
         <div className="grid grid-cols-2 gap-x-6 gap-y-1 text-sm">

@@ -1,4 +1,5 @@
 import Dexie, { type EntityTable } from 'dexie';
+import type { Box, Highlight } from '../highlight/select';
 
 export type SourceKind = 'pdf' | 'docx' | 'pptx' | 'image';
 
@@ -36,6 +37,9 @@ export interface PageRecord {
   height: number;
   /** For reading aloud, one paragraph per line. Missing until recognized from the picture (photos, scans, older books). */
   text?: string;
+  /** Where the words are, in reading order. Missing until recognized from the picture, like the text. */
+  words?: Box[];
+  highlights?: Highlight[];
 }
 
 export const db = new Dexie('studybook') as Dexie & {

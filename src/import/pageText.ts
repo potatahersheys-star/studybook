@@ -1,4 +1,5 @@
-/** Collects the text of rendered pages (Word, PowerPoint), so a voice can read it aloud later. */
+/** Collects the text of rendered pages (Word, PowerPoint), to read it aloud and highlight it later. */
+import { roundBox, type Box } from '../highlight/select';
 
 export interface TextBlock {
   el: HTMLElement;
@@ -32,4 +33,31 @@ export function slideText(slide: HTMLElement): string | undefined {
   const titles = shapes.filter((s) => s.dataset.read === 'title');
   const others = shapes.filter((s) => s.dataset.read !== 'title');
   return joinText([...titles, ...others].flatMap(textBlocks).map((b) => b.text));
+}
+
+/** Where the words of a rendered page are, as fractions of its size. */
+export function wordBoxes(root: HTMLElement): Box[] {
+  const page = root.getBoundingClientRect();
+  const out: Box[] = [];
+  const range = document.createRange();
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let open: DOMRect | null = null; // the last piece, when it may go on in the next element
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const text = node.nodeValue ?? '';
+    if (node.parentElement?.closest('style, script')) continue;
+    for (const m of text.matchAll(/\S+/g)) {
+      range.setStart(node, m.index);
+      range.setEnd(node, m.index + m[0].length);
+      for (const r of range.getClientRects()) {
+        if (r.width < 1 || r.height < 1) continue;
+        const last = out[out.length - 1];
+        if (open && Math.abs(open.right - r.left) < 1 && Math.abs(open.bottom - r.bottom) < 0.5 * r.height) {
+          last[2] = (r.right - page.left) / page.width - last[0]; // partly bold or colored words
+        } else out.push([(r.left - page.left) / page.width, (r.top - page.top) / page.height, r.width / page.width, r.height / page.height]);
+        open = r;
+      }
+    }
+    if (/\s$/.test(text)) open = null;
+  }
+  return out.map(roundBox);
 }

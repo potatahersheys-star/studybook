@@ -1,6 +1,7 @@
 import { renderAsync } from 'docx-preview';
 import { canvasToPage, createStage, nextFrame } from './canvas';
-import { joinText, textBlocks } from './pageText';
+import { roundBox } from '../highlight/select';
+import { joinText, textBlocks, wordBoxes } from './pageText';
 import { snapshot, waitForImages } from './snapshot';
 import type { ProgressFn, RenderedPage } from './types';
 
@@ -56,6 +57,10 @@ export async function renderDocx(file: Blob, onProgress?: ProgressFn): Promise<R
         .flatMap(textBlocks)
         .map((b) => ({ text: b.text, top: b.el.getBoundingClientRect().top - sTop + 2 }));
 
+      // Positions on the long section; every page takes its own part below.
+      const sectionH = section.getBoundingClientRect().height;
+      const words = wordBoxes(section).map(([x, y, w, h]) => ({ x, w, top: y * sectionH, h: h * sectionH }));
+
       const contentEnd = Math.max(padTop + 1, totalH - padBottom);
       let start = 0;
       let k = 0;
@@ -78,7 +83,10 @@ export async function renderDocx(file: Blob, onProgress?: ProgressFn): Promise<R
           ctx.drawImage(full, 0, start * ratio, full.width, sh * ratio, 0, offset * ratio, full.width, sh * ratio);
         }
         const text = joinText(paragraphs.filter((p) => p.top >= start && p.top < end).map((p) => p.text));
-        pages.push({ ...(await canvasToPage(page)), text });
+        const pageWords = words
+          .filter((b) => b.top + b.h / 2 >= start && b.top + b.h / 2 < end)
+          .map((b) => roundBox([b.x, (b.top - start + offset) / pageH, b.w, b.h / pageH]));
+        pages.push({ ...(await canvasToPage(page)), text, words: text ? pageWords : undefined });
         start = end;
         k++;
         if (k > 500) break; // safety net

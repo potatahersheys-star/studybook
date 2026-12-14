@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Leaf } from '../book/buildBook';
-import { db, type Book, type PageRecord } from '../db/db';
+import type { Book, PageRecord } from '../db/db';
 import { hush, pickVoice, speak, unlockSpeech, useVoices } from './speaker';
 import { toChunks, type Chunk } from './speechText';
 import { deliver, toneById } from './tones';
@@ -25,12 +25,10 @@ async function leafText(leaf: Leaf, book: Book, pages: PageRecord[]): Promise<st
     case 'content': {
       const page = pages[leaf.pageIndex];
       if (page.text === undefined) {
-        const { recognizeText } = await import('./ocr');
-        page.text = await recognizeText(page);
-        // Keep it for next time; reading goes on even if it can't be saved.
-        db.pages.update(page.id!, { text: page.text }).catch(() => {});
+        const { recognizePage } = await import('./ocr');
+        await recognizePage(page);
       }
-      return page.text;
+      return page.text ?? '';
     }
     default:
       return '';

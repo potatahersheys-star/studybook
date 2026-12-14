@@ -1,4 +1,6 @@
-import type { Book } from '../db/db';
+import type { Book, PageRecord } from '../db/db';
+import { colorById } from '../highlight/colors';
+import type { Box, Highlight } from '../highlight/select';
 import type { Leaf } from '../book/buildBook';
 
 /**
@@ -9,6 +11,7 @@ export function makeLeafElement(
   leaf: Leaf,
   leafIndex: number,
   book: Book,
+  pages: PageRecord[],
   chapterStart: number[],
   onGoTo: (leafIndex: number) => void,
 ): HTMLElement {
@@ -67,7 +70,8 @@ export function makeLeafElement(
     }
     case 'content': {
       el.classList.add('sb-content');
-      inner.innerHTML = `<div class="sb-loading">Loading…</div><img alt="" draggable="false" /><div class="sb-num"></div>`;
+      inner.innerHTML = `<div class="sb-loading">Loading…</div><img alt="" draggable="false" /><svg viewBox="0 0 1 1" preserveAspectRatio="none"></svg><div class="sb-num"></div>`;
+      fitLikePicture(inner.querySelector('svg')!, pages[leaf.pageIndex], book);
       inner.querySelector('.sb-num')!.textContent = String(leafIndex + 1);
       inner.querySelector('img')!.alt = `${book.chapters[leaf.chapterIndex].title}, page ${leafIndex + 1}`;
       break;
@@ -83,4 +87,30 @@ export function makeLeafElement(
       break;
   }
   return el;
+}
+
+/** The picture keeps its shape inside the book page, so the highlights must cover exactly that part. */
+function fitLikePicture(svg: SVGSVGElement, page: PageRecord, book: Book) {
+  const narrower = page.height / page.width / (book.pageHeight / book.pageWidth);
+  const w = Math.min(1, 1 / narrower) * 100;
+  const h = Math.min(1, narrower) * 100;
+  Object.assign(svg.style, { width: `${w}%`, height: `${h}%`, left: `${(100 - w) / 2}%`, top: `${(100 - h) / 2}%` });
+}
+
+/** Draws the highlights of a page, and what is being dragged right now. */
+export function drawHighlights(leaf: HTMLElement | undefined, highlights: Highlight[], selectedId: string | null, draft: { color: string; rects: Box[] } | null) {
+  const svg = leaf?.querySelector('svg');
+  if (!svg) return;
+  const groups = [...highlights, ...(draft ? [{ id: '', ...draft }] : [])].map((h) => {
+    const g = document.createElementNS(svg.namespaceURI, 'g') as SVGGElement;
+    g.setAttribute('fill', colorById(h.color).css);
+    if (h.id && h.id === selectedId) g.setAttribute('class', 'sb-selected');
+    for (const [x, y, width, height] of h.rects) {
+      const rect = document.createElementNS(svg.namespaceURI, 'rect');
+      for (const [name, value] of Object.entries({ x, y, width, height })) rect.setAttribute(name, String(value));
+      g.appendChild(rect);
+    }
+    return g;
+  });
+  svg.replaceChildren(...groups);
 }

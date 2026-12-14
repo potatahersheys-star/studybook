@@ -3,11 +3,16 @@ import { PageFlip } from 'page-flip';
 import { db, getBookPages, type Book, type PageRecord } from '../db/db';
 import { layoutBook } from '../book/buildBook';
 import { navigate } from '../lib/router';
-import { makeLeafElement } from './leaves';
+import { drawHighlights, makeLeafElement } from './leaves';
 import { useHandGestures } from '../gestures/useHandGestures';
 import type { GestureCommand } from '../gestures/gestureEngine';
 import { useReadAloud } from '../voice/useReadAloud';
+import { colorById } from '../highlight/colors';
+import { highlightAt, selectBetween, type Box } from '../highlight/select';
+import { loadWords, useHighlights } from '../highlight/useHighlights';
 import CameraPreview from './CameraPreview';
+import HighlightBar from './HighlightBar';
+import HighlightLayer, { type Spot } from './HighlightLayer';
 import HelpDialog from './HelpDialog';
 import VoiceBar from './VoiceBar';
 
@@ -104,7 +109,7 @@ function ReaderView({ book, pages }: { book: Book; pages: PageRecord[] }) {
     const root = document.createElement('div');
     host.appendChild(root);
     const goTo = (i: number) => flipRef.current?.flip(i);
-    const els = leaves.map((leaf, i) => makeLeafElement(leaf, i, book, chapterStart, goTo));
+    const els = leaves.map((leaf, i) => makeLeafElement(leaf, i, book, pages, chapterStart, goTo));
     els.forEach((el) => root.appendChild(el));
     leafEls.current = els;
 
@@ -127,6 +132,12 @@ function ReaderView({ book, pages }: { book: Book; pages: PageRecord[] }) {
     });
     pf.loadFromHTML(els);
     root.style.minWidth = '0'; // the library forces 280px, which cuts the page off when there is little room
+    // With one page on screen, the library's own version aims beside the corner, and then nothing turns back.
+    const controller = pf.getFlipController();
+    controller.flipPrev = (corner) => {
+      const { left, height } = pf.getBoundsRect();
+      controller.flip({ x: left + 10, y: corner === 'top' ? 1 : height - 2 });
+    };
     pf.on('flip', (e) => setCurrent(e.data as number));
     pf.on('changeOrientation', (e) => setOrientation(e.data as string));
     flipRef.current = pf;
@@ -142,7 +153,7 @@ function ReaderView({ book, pages }: { book: Book; pages: PageRecord[] }) {
       urlMap.forEach((u) => URL.revokeObjectURL(u));
       urlMap.clear();
     };
-  }, [book, leaves, chapterStart]);
+  }, [book, leaves, pages, chapterStart]);
 
   useEffect(() => {
     flipRef.current?.update();
@@ -258,6 +269,114 @@ function ReaderView({ book, pages }: { book: Book; pages: PageRecord[] }) {
     v.toggle();
   }, [toggleAutoplay, showToast]);
 
+  /* ---------- Highlighting ---------- */
+  const [marking, setMarking] = useState(false);
+  const [color, setColor] = useState(() => colorById(localStorage.getItem('sb.highlight')).id as string);
+  const [selected, setSelected] = useState<{ page: number; id: string } | null>(null);
+  const [draft, setDraft] = useState<{ page: number; rects: Box[] } | null>(null);
+  const [findingWords, setFindingWords] = useState(false);
+  const highlights = useHighlights(pages, useCallback(() => showToast('The highlight could not be saved'), [showToast]));
+  const { byPage, add, recolor, remove, undo } = highlights;
+  const selectedHighlight = selected && byPage[selected.page].find((h) => h.id === selected.id);
+
+  const toggleMarking = useCallback(() => {
+    // Nothing may turn the page while the reader is marking text.
+    setPlaying(false);
+    if (!marking && voiceRef.current.status === 'playing') voiceRef.current.toggle();
+    setSelected(null);
+    setDraft(null);
+    setMarking(!marking);
+  }, [marking]);
+
+  // The flipbook folds any page corner the mouse comes near, even when a layer lies over the book.
+  const cornersFold = !marking && zoom.s === 1;
+  useEffect(() => {
+    const pf = flipRef.current;
+    if (!pf) return;
+    pf.getSettings().showPageCorners = cornersFold;
+    if (!cornersFold) pf.getFlipController().showCorner({ x: -1, y: -1 }); // a point outside the book: unfolds a folded corner
+  }, [cornersFold, book, leaves, pages, chapterStart]);
+
+  // Only the pages that changed are drawn again.
+  const drawn = useRef<unknown[][]>([]);
+  useEffect(() => {
+    drawn.current = [];
+  }, [book, leaves, pages, chapterStart]);
+  useEffect(() => {
+    leaves.forEach((l, i) => {
+      if (l.type !== 'content') return;
+      const key = [byPage[l.pageIndex], selected?.page === l.pageIndex ? selected.id : null, draft?.page === l.pageIndex ? draft : null, draft?.page === l.pageIndex ? color : null];
+      if (drawn.current[i]?.every((v, k) => v === key[k])) return;
+      drawn.current[i] = key;
+      drawHighlights(leafEls.current[i], byPage[l.pageIndex], key[1] as string | null, key[2] ? { color, rects: draft!.rects } : null);
+    });
+  }, [leaves, byPage, selected, draft, color]);
+
+  // Get the words of the pages on screen ready; scans and older books take a few seconds.
+  useEffect(() => {
+    setSelected(null);
+    if (!marking) return;
+    let stale = false;
+    const onScreen = visibleLeaves().flatMap((i) => {
+      const l = leaves[i];
+      return l.type === 'content' ? [pages[l.pageIndex]] : [];
+    });
+    setFindingWords(onScreen.some((p) => !p.words));
+    Promise.allSettled(onScreen.map(loadWords)).then(() => !stale && setFindingWords(false));
+    return () => {
+      stale = true;
+    };
+  }, [marking, current, orientation, visibleLeaves, leaves, pages]);
+
+  const locate = useCallback(
+    (clientX: number, clientY: number, page?: number): Spot | null => {
+      for (const i of visibleLeaves()) {
+        const l = leaves[i];
+        if (l.type !== 'content' || (page !== undefined && page !== l.pageIndex)) continue;
+        const r = leafEls.current[i].querySelector('svg')!.getBoundingClientRect();
+        const x = (clientX - r.left) / r.width;
+        const y = (clientY - r.top) / r.height;
+        if (page === undefined && (x < 0 || x > 1 || y < 0 || y > 1)) continue;
+        const clamp = (v: number) => Math.min(1, Math.max(0, v));
+        return { page: l.pageIndex, point: { x: clamp(x), y: clamp(y) } };
+      }
+      return null;
+    },
+    [visibleLeaves, leaves],
+  );
+  /** Finishes a page turn at once, so that a press marks the page that is coming and not the one that is leaving. */
+  const finishTurn = () => {
+    const render = flipRef.current?.getRender();
+    render?.finishAnimation();
+    render?.drawFrame(); // the pages would only be in place at the next frame
+  };
+  const aspect = (page: number) => pages[page].height / pages[page].width;
+  const cover = (from: Spot, to: Spot, words: Box[]) => selectBetween(words, from.point, to.point, aspect(from.page));
+
+  const onDrop = async (from: Spot, to: Spot) => {
+    if (!pages[from.page].words) setDraft({ page: from.page, rects: cover(from, to, []) });
+    const words = await loadWords(pages[from.page]).catch((e) => {
+      console.error(e);
+      return [];
+    });
+    const rects = cover(from, to, words);
+    setDraft(null);
+    if (rects.length) add(from.page, color, rects);
+  };
+  const onTap = (spot: Spot | null) => {
+    const hit = spot && highlightAt(byPage[spot.page], spot.point, aspect(spot.page));
+    setSelected(hit ? { page: spot.page, id: hit.id } : null);
+  };
+  const chooseColor = (id: string) => {
+    localStorage.setItem('sb.highlight', id);
+    setColor(id);
+    if (selected && selectedHighlight) recolor(selected.page, selected.id, id);
+  };
+  const deleteSelected = useCallback(() => {
+    if (selected) remove(selected.page, selected.id);
+    setSelected(null);
+  }, [selected, remove]);
+
   const toggleFullscreen = useCallback(() => {
     if (document.fullscreenElement) document.exitFullscreen();
     else document.documentElement.requestFullscreen?.();
@@ -268,6 +387,10 @@ function ReaderView({ book, pages }: { book: Book; pages: PageRecord[] }) {
     const onKey = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement)?.matches?.('input, select, textarea')) return;
       const k = e.key;
+      if (marking && (e.ctrlKey || e.metaKey) && !e.shiftKey && k.toLowerCase() === 'z') {
+        undo();
+        return e.preventDefault();
+      }
       if (k === 'ArrowRight' || k === 'PageDown') next();
       else if (k === 'ArrowLeft' || k === 'PageUp') prev();
       else if (k === '+' || k === '=') zoomBy(1.25);
@@ -275,18 +398,24 @@ function ReaderView({ book, pages }: { book: Book; pages: PageRecord[] }) {
       else if (k === '0') resetZoom();
       else if (k === ' ') playPause();
       else if (k.toLowerCase() === 'r' && !e.ctrlKey && !e.metaKey && !e.altKey) toggleVoice();
+      else if (k.toLowerCase() === 'h' && !e.ctrlKey && !e.metaKey && !e.altKey) toggleMarking();
+      else if (selected && (k === 'Delete' || k === 'Backspace')) deleteSelected();
       else if (k === 'Home') jump(0);
       else if (k === 'End') jump(leaves.length - 1);
       else if (k.toLowerCase() === 'g') setGesturesOn((g) => !g);
       else if (k.toLowerCase() === 'f') toggleFullscreen();
       else if (k === '?') setShowHelp((h) => !h);
-      else if (k === 'Escape') setShowHelp(false);
+      else if (k === 'Escape') {
+        if (showHelp) setShowHelp(false);
+        else if (selected) setSelected(null);
+        else if (marking) toggleMarking();
+      }
       else return;
       e.preventDefault();
     };
     addEventListener('keydown', onKey);
     return () => removeEventListener('keydown', onKey);
-  }, [next, prev, zoomBy, resetZoom, playPause, toggleVoice, jump, leaves.length, toggleFullscreen]);
+  }, [next, prev, zoomBy, resetZoom, playPause, toggleVoice, jump, leaves.length, toggleFullscreen, toggleMarking, deleteSelected, undo, marking, selected, showHelp]);
 
   /* ---------- Hand gestures ---------- */
   const onGesture = useCallback(
@@ -326,12 +455,18 @@ function ReaderView({ book, pages }: { book: Book; pages: PageRecord[] }) {
   };
 
   const leaf = leaves[current];
+  const visibleHasContent = visibleLeaves().some((i) => leaves[i].type === 'content');
   const chapterIndex = leaf && 'chapterIndex' in leaf ? leaf.chapterIndex : -1;
   const chapterTitle = chapterIndex >= 0 ? book.chapters[chapterIndex].title : leaf?.type === 'toc' ? 'Contents' : '';
 
   const voiceButton = (
     <Btn onClick={toggleVoice} title="Read aloud (R)" active={voice.status !== 'off'}>
       🔊
+    </Btn>
+  );
+  const markButton = (
+    <Btn onClick={toggleMarking} title="Highlight text (H)" active={marking}>
+      🖍
     </Btn>
   );
 
@@ -393,8 +528,11 @@ function ReaderView({ book, pages }: { book: Book; pages: PageRecord[] }) {
           </select>
         </div>
 
-        {/* Phones have no room for it here: there it's in the bottom bar. */}
-        <div className="hidden sm:block">{voiceButton}</div>
+        {/* Phones have no room for these here: there they're in the bottom bar. */}
+        <div className="hidden sm:flex gap-2">
+          {markButton}
+          {voiceButton}
+        </div>
         <Btn onClick={() => setGesturesOn((g) => !g)} title="Hand gestures (G)" active={gesturesOn}>
           ✋
         </Btn>
@@ -431,7 +569,7 @@ function ReaderView({ book, pages }: { book: Book; pages: PageRecord[] }) {
           <div ref={hostRef} style={{ width: size.w }} />
         </div>
 
-        {zoom.s > 1 && (
+        {zoom.s > 1 && !marking && (
           <div
             className={`absolute inset-0 ${dragging ? 'cursor-grabbing' : 'cursor-grab'}`}
             style={{ touchAction: 'none' }}
@@ -454,8 +592,25 @@ function ReaderView({ book, pages }: { book: Book; pages: PageRecord[] }) {
           />
         )}
 
-        <SideArrow side="left" onClick={prev} disabled={current === 0} />
-        <SideArrow side="right" onClick={next} disabled={current >= leaves.length - 1} />
+        {marking ? (
+          <HighlightLayer
+            onPress={finishTurn}
+            locate={locate}
+            onTap={onTap}
+            onDrag={(from, to) => {
+              setSelected(null);
+              setDraft({ page: from.page, rects: cover(from, to, pages[from.page].words ?? []) });
+            }}
+            onDrop={onDrop}
+            onCancel={() => setDraft(null)}
+          />
+        ) : (
+          <>
+            {/* They lie over the page's text, so the highlighter has its own page buttons. */}
+            <SideArrow side="left" onClick={prev} disabled={current === 0} />
+            <SideArrow side="right" onClick={next} disabled={current >= leaves.length - 1} />
+          </>
+        )}
 
         {toast && (
           <div key={toast.id} className="absolute top-4 left-1/2 -translate-x-1/2 px-4 py-2 rounded-full bg-black/70 text-sm font-medium shadow-lg pointer-events-none">
@@ -466,11 +621,36 @@ function ReaderView({ book, pages }: { book: Book; pages: PageRecord[] }) {
         {gesturesOn && <CameraPreview {...gestures} onClose={() => setGesturesOn(false)} />}
       </div>
 
+      {marking && (
+        <HighlightBar
+          color={selectedHighlight?.color ?? color}
+          onColor={chooseColor}
+          selected={!!selectedHighlight}
+          onDelete={deleteSelected}
+          canUndo={highlights.canUndo}
+          onUndo={undo}
+          onPrev={prev}
+          onNext={next}
+          onClose={toggleMarking}
+          hint={
+            selectedHighlight
+              ? 'Pick another color, or delete this highlight.'
+              : findingWords
+                ? 'Finding the words on this page…'
+                : visibleHasContent
+                  ? 'Drag across text to highlight it. Tap a highlight to change it.'
+                  : 'Turn to a page with your own content to highlight it.'
+          }
+        />
+      )}
       {voice.status !== 'off' && <VoiceBar voice={voice} />}
 
       {/* Bottom bar */}
       <footer className="flex items-center gap-3 px-4 py-2 border-t border-white/10 bg-black/20 text-xs text-slate-400">
-        <div className="sm:hidden text-sm text-slate-100">{voiceButton}</div>
+        <div className="sm:hidden flex gap-2 text-sm text-slate-100">
+          {markButton}
+          {voiceButton}
+        </div>
         <input
           type="range"
           min={0}

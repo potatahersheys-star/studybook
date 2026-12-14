@@ -2,7 +2,7 @@ import * as pdfjs from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { canvasToPage, nextFrame } from './canvas';
 import type { PageLines } from './paragraphs';
-import { pdfPagesToText, toLines } from './pdfText';
+import { pdfPagesToText, toLines, toWordBoxes, type PdfFragment } from './pdfText';
 import type { ProgressFn, RenderedPage } from './types';
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
@@ -28,8 +28,10 @@ export async function renderPdf(file: Blob, onProgress?: ProgressFn): Promise<Re
       ctx.fillStyle = '#fff';
       ctx.fillRect(0, 0, canvas.width, canvas.height);
       await page.render({ canvas, canvasContext: ctx, viewport }).promise;
-      pages.push(await canvasToPage(canvas));
-      texts.push({ lines: await readLines(page, base), width: base.width, height: base.height });
+      const fragments = await readFragments(page, base);
+      const measure = (text: string) => ctx.measureText(text).width;
+      pages.push({ ...(await canvasToPage(canvas)), words: toWordBoxes(fragments, base.width, base.height, measure) });
+      texts.push({ lines: toLines(fragments), width: base.width, height: base.height });
       page.cleanup();
       onProgress?.(i, doc.numPages);
       await nextFrame();
@@ -38,11 +40,14 @@ export async function renderPdf(file: Blob, onProgress?: ProgressFn): Promise<Re
     await task.destroy();
   }
   // Needs all pages at once, to leave out headers and footers that repeat on every page.
-  pdfPagesToText(texts).forEach((text, i) => (pages[i].text = text));
+  pdfPagesToText(texts).forEach((text, i) => {
+    pages[i].text = text;
+    if (text === undefined) pages[i].words = undefined; // a scan: both come from its picture later
+  });
   return pages;
 }
 
-async function readLines(page: pdfjs.PDFPageProxy, viewport: pdfjs.PageViewport) {
+async function readFragments(page: pdfjs.PDFPageProxy, viewport: pdfjs.PageViewport): Promise<PdfFragment[]> {
   try {
     const { items } = await page.getTextContent();
     const fragments = items
@@ -51,7 +56,7 @@ async function readLines(page: pdfjs.PDFPageProxy, viewport: pdfjs.PageViewport)
         const [a, b, c, d, x, y] = pdfjs.Util.transform(viewport.transform, it.transform) as number[];
         return { text: it.str, x, y, width: it.width, size: Math.hypot(c, d), endsLine: it.hasEOL, slanted: Math.abs(b) > 0.2 * Math.abs(a) };
       });
-    return toLines(fragments.filter((f) => !f.slanted)); // watermarks and labels in the margin
+    return fragments.filter((f) => !f.slanted); // watermarks and labels in the margin
   } catch (e) {
     console.warn('No readable text in this PDF page', e);
     return [];

@@ -1,6 +1,6 @@
 import JSZip from 'jszip';
 import { canvasToPage, createStage, nextFrame } from './canvas';
-import { joinText, slideText } from './pageText';
+import { joinText, slideText, wordBoxes } from './pageText';
 import { fitSlideText, renderPptxToHtml } from './pptxRender';
 import { snapshot, waitForImages } from './snapshot';
 import type { ProgressFn, RenderedPage } from './types';
@@ -31,7 +31,8 @@ async function renderSlides(buf: ArrayBuffer, onProgress?: ProgressFn) {
       fitSlideText(slides[i]);
       // Slides paint their own background; don't let the snapshot override it.
       const canvas = await snapshot(slides[i], TARGET_WIDTH / SLIDE_WIDTH, null);
-      pages.push({ ...(await canvasToPage(canvas)), text: slideText(slides[i]) });
+      const text = slideText(slides[i]);
+      pages.push({ ...(await canvasToPage(canvas)), text, words: text ? wordBoxes(slides[i]) : undefined });
     } finally {
       stage.remove();
     }

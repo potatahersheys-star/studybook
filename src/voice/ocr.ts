@@ -3,7 +3,8 @@
  * books made before voice reading existed. Runs on this device; the picture is never uploaded.
  */
 import type { Worker } from 'tesseract.js';
-import { ocrToText } from './ocrText';
+import { db, type PageRecord } from '../db/db';
+import { ocrToText, ocrToWords } from './ocrText';
 
 const BASE = import.meta.env.BASE_URL;
 let workerPromise: Promise<Worker> | null = null;
@@ -31,9 +32,16 @@ function loadRecognizer() {
   return workerPromise;
 }
 
-/** Returns the text with one paragraph per line, or '' when there is none. */
-export async function recognizeText(page: { blob: Blob; width: number; height: number }): Promise<string> {
+/**
+ * Finds the text of a page and where its words are, and keeps them for next time.
+ * Text that was read from the original file is better, so it is never replaced.
+ */
+export async function recognizePage(page: PageRecord): Promise<void> {
   const worker = await loadRecognizer();
   const { data } = await worker.recognize(page.blob, { rotateAuto: true }, { text: false, blocks: true });
-  return ocrToText(data.blocks ?? [], page.width, page.height);
+  const blocks = data.blocks ?? [];
+  page.text ??= ocrToText(blocks, page.width, page.height);
+  page.words ??= ocrToWords(blocks, page.width, page.height, data.rotateRadians ?? 0);
+  // Reading and highlighting go on even if this can't be saved.
+  db.pages.update(page.id!, { text: page.text, words: page.words }).catch(() => {});
 }
