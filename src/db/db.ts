@@ -1,5 +1,5 @@
 import Dexie, { type EntityTable } from 'dexie';
-import type { Box, Highlight } from '../highlight/select';
+import type { Box, Highlight, Word } from '../highlight/select';
 
 export type SourceKind = 'pdf' | 'docx' | 'pptx' | 'image';
 
@@ -39,6 +39,10 @@ export interface PageRecord {
   text?: string;
   /** Where the words are, in reading order. Missing until recognized from the picture, like the text. */
   words?: Box[];
+  /** The words themselves, one for every box in `words`, to find them. Missing in books made before Find existed. */
+  wordTexts?: string[];
+  /** Only while an older book is open, and never saved: the words and roughly where they are. */
+  nearWords?: Word[];
   highlights?: Highlight[];
 }
 

@@ -47,16 +47,8 @@ export function useHighlights(pages: PageRecord[], onError: () => void) {
   return { byPage, add, recolor, remove, undo, canUndo };
 }
 
-const pending = new WeakMap<PageRecord, Promise<Box[]>>();
-
 /** Where the words of a page are. Recognized from its picture when that isn't known yet. */
-export function loadWords(page: PageRecord): Promise<Box[]> {
-  if (page.words) return Promise.resolve(page.words);
-  let job = pending.get(page);
-  if (!job) {
-    job = import('../voice/ocr').then(({ recognizePage }) => recognizePage(page)).then(() => page.words ?? []);
-    job.catch(() => pending.delete(page)); // so it can be tried again
-    pending.set(page, job);
-  }
-  return job;
+export async function loadWords(page: PageRecord): Promise<Box[]> {
+  if (!page.words) await (await import('../voice/ocr')).recognizePage(page);
+  return page.words ?? [];
 }

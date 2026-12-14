@@ -56,14 +56,17 @@ export default function HighlightBar(p: Props) {
   );
 }
 
-function Tool(p: { label: string; onClick: () => void; disabled?: boolean; children: React.ReactNode }) {
+export function Tool(p: { label: string; onClick: () => void; disabled?: boolean; pressed?: boolean; children: React.ReactNode }) {
   return (
     <button
       onClick={p.onClick}
       disabled={p.disabled}
       title={p.label}
       aria-label={p.label}
-      className="h-8 w-8 rounded-lg grid place-items-center text-sm bg-white/5 border border-white/10 hover:bg-white/10 disabled:opacity-35 transition-colors"
+      aria-pressed={p.pressed}
+      className={`h-8 w-8 rounded-lg grid place-items-center text-sm border disabled:opacity-35 transition-colors ${
+        p.pressed ? 'bg-indigo-500 border-indigo-400 text-white' : 'bg-white/5 border-white/10 hover:bg-white/10'
+      }`}
     >
       {p.children}
     </button>

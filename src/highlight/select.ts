@@ -23,6 +23,15 @@ const NEAR = 0.04;
 const round = (n: number) => Math.round(n * 10000) / 10000;
 export const roundBox = ([x, y, w, h]: Box): Box => [round(x), round(y), round(w), round(h)];
 
+/** A word on a page. The text is empty when the box only holds the rest of the word before it, on the next line. */
+export interface Word {
+  box: Box;
+  text: string;
+}
+
+/** The form in which a page keeps its words. */
+export const packWords = (list: Word[]) => ({ words: list.map((w) => roundBox(w.box)), wordTexts: list.map((w) => w.text) });
+
 /** Distance from a point to a box, in page widths. `aspect` is the page's height / width. */
 function distance({ x, y }: Point, [bx, by, bw, bh]: Box, aspect: number) {
   const dx = Math.max(bx - x, 0, x - bx - bw);

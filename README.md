@@ -23,6 +23,7 @@ Production build: `npm run build`, then `npm run preview`. You can install it as
 - **Generated book:** cover, clickable table of contents, chapter divider pages, and the original pages with their original look.
 - **Reader:** realistic page flips, two-page spreads (single page on small screens), zoom and pan, autoplay (3–30 s per page), and it remembers your last page.
 - **Voice reading:** reads the book aloud from the page you are on and turns the pages by itself, in 8 tones of voice.
+- **Find:** searches the whole book, also photos and scans, and finds similar words too.
 - **Highlighter:** marks text in five colors.
 - **Library:** rename, delete, and export/import books as `.studybook` files to back them up or share them.
 
@@ -37,7 +38,15 @@ Production build: `npm run build`, then `npm run preview`. You can install it as
 | Pinch (thumb + index): spread / close | Zoom in / out |
 | Hold fist 1 s | Reset zoom |
 
-Keyboard: `←/→` pages, `+/-/0` zoom, `Space` autoplay (or pause the voice), `R` read aloud, `H` highlighter, `G` gestures, `F` fullscreen, `?` help.
+Keyboard: `←/→` pages, `+/-/0` zoom, `Space` autoplay (or pause the voice), `Ctrl+F` find, `R` read aloud, `H` highlighter, `G` gestures, `F` fullscreen, `?` help.
+
+## Find
+
+Press the magnifier or `Ctrl+F` in an open book and type. The book turns to the first place and marks it in orange; `Enter` goes to the next one, `Shift+Enter` back. (The browser's own search can't do this, because the pages are pictures.)
+
+Capitals, accents and punctuation don't matter, and a part of a word is enough. Similar words are found as well and get a dashed outline: “possible” also finds “possibly” and “possibility”. If nothing fits, small spelling mistakes are forgiven. Press `≈` to turn similar words off. Words that only mean the same, like “issue” for “problem”, are not found.
+
+Photos, scans and some older books are first read on your device. That takes a few seconds per page, only once, and you can already search while it goes on.
 
 ## Highlighting
 
@@ -68,6 +77,7 @@ Press 🔊 or `R` in an open book. Change the tone, voice and speed while it rea
 | Voice | The browser's Web Speech API. Tones live in `src/voice/tones.ts` |
 | Text to read | Saved with each page during import. Pictures are recognized with tesseract.js (bundled in `public/ocr`) |
 | Highlights | Word positions saved during import or found by tesseract.js. Selection logic lives in `src/highlight/select.ts` |
+| Find | Searches the same words. What counts as similar is decided in `src/find/search.ts` |
 | Offline | `vite-plugin-pwa` service worker |
 
 To tune gesture sensitivity, edit `TUNING` in `src/gestures/gestureEngine.ts`. To change or add a tone of voice, edit `TONES` in `src/voice/tones.ts`.

@@ -12,6 +12,7 @@ const KEYS: [string, string][] = [
   ['← / →', 'Previous / next page'],
   ['+ / − / 0', 'Zoom in / out / reset'],
   ['Space', 'Autoplay on / off, or pause the voice'],
+  ['Ctrl + F', 'Find a word'],
   ['R', 'Read aloud on / off'],
   ['H', 'Highlighter on / off'],
   ['Ctrl + Z', 'Undo a highlight'],
@@ -53,6 +54,14 @@ export default function HelpDialog({ onClose }: { onClose: () => void }) {
         <p className="text-xs text-slate-400 mb-6">
           Photos and scans work too: printed English text is recognized on your device. Voices listed as “online” sound more natural, but they send the
           text of the page to their provider.
+        </p>
+        <h3 className="text-xs uppercase tracking-wider text-slate-400 mb-2">Find (press the magnifier)</h3>
+        <p className="text-sm text-slate-300 mb-2">
+          Type a word to see every place where it is in the book. Enter goes to the next one, Shift + Enter back. Similar words are found too and have a
+          dashed outline: “possible” also finds “possibility”. Press ≈ to turn that off.
+        </p>
+        <p className="text-xs text-slate-400 mb-6">
+          Photos, scans and some older books are first read on your device, which takes a few seconds per page, only once. You can already search meanwhile.
         </p>
         <h3 className="text-xs uppercase tracking-wider text-slate-400 mb-2">Highlighting (press 🖍)</h3>
         <p className="text-sm text-slate-300 mb-2">

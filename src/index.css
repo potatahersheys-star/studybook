@@ -8,9 +8,18 @@ body { font-family: Inter, ui-sans-serif, system-ui, "Segoe UI", Roboto, sans-se
 .sb-page .sb-inner { position: absolute; inset: 0; display: flex; flex-direction: column; }
 .sb-content img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #fff; }
 .sb-content svg { position: absolute; pointer-events: none; }
-.sb-content svg g { opacity: .42; }
-.sb-content svg .sb-selected { stroke: #4f46e5; stroke-width: 1px; opacity: .65; }
 .sb-content svg rect { vector-effect: non-scaling-stroke; }
+.sb-mark { opacity: .42; }
+.sb-mark.sb-selected { stroke: #4f46e5; stroke-width: 1px; opacity: .65; }
+/* Words that were found have an outline, so they don't look like highlights. */
+.sb-found, .sb-similar { fill: rgb(99 102 241 / .25); stroke: #818cf8; stroke-width: 1.5px; }
+.sb-similar { fill: rgb(99 102 241 / .15); stroke-dasharray: 3 2; }
+.sb-current { fill: rgb(249 115 22 / .35); stroke: #ea580c; stroke-width: 1.75px; transform-box: fill-box; transform-origin: center; animation: sb-spot .35s ease-out; }
+@keyframes sb-spot { from { transform: scale(2); opacity: 0; } }
+/* The same on the cover, the contents and the chapter titles. */
+::highlight(sb-found) { background: #c7d2fe; color: #1e1b4b; }
+::highlight(sb-similar) { background: #e0e7ff; color: #1e1b4b; }
+::highlight(sb-current) { background: #fb923c; color: #1e1b4b; }
 .sb-content .sb-num { position: absolute; bottom: 4px; left: 0; right: 0; text-align: center; font-size: 10px; color: #94a3b8; pointer-events: none; }
 .sb-content .sb-loading { position: absolute; inset: 0; display: grid; place-items: center; color: #cbd5e1; font-size: 12px; }
 

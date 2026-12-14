@@ -1,6 +1,7 @@
 import type { Book, PageRecord } from '../db/db';
 import { colorById } from '../highlight/colors';
 import type { Box, Highlight } from '../highlight/select';
+import type { Mark } from '../find/useFind';
 import type { Leaf } from '../book/buildBook';
 
 /**
@@ -97,20 +98,30 @@ function fitLikePicture(svg: SVGSVGElement, page: PageRecord, book: Book) {
   Object.assign(svg.style, { width: `${w}%`, height: `${h}%`, left: `${(100 - w) / 2}%`, top: `${(100 - h) / 2}%` });
 }
 
-/** Draws the highlights of a page, and what is being dragged right now. */
-export function drawHighlights(leaf: HTMLElement | undefined, highlights: Highlight[], selectedId: string | null, draft: { color: string; rects: Box[] } | null) {
+/** Draws the highlights of a page, what is being dragged right now, and the words that Find has found. */
+export function drawHighlights(
+  leaf: HTMLElement | undefined,
+  highlights: Highlight[],
+  selectedId: string | null,
+  draft: { color: string; rects: Box[] } | null,
+  found: Mark[],
+) {
   const svg = leaf?.querySelector('svg');
   if (!svg) return;
-  const groups = [...highlights, ...(draft ? [{ id: '', ...draft }] : [])].map((h) => {
+  const group = (rects: Box[], className: string, fill?: string) => {
     const g = document.createElementNS(svg.namespaceURI, 'g') as SVGGElement;
-    g.setAttribute('fill', colorById(h.color).css);
-    if (h.id && h.id === selectedId) g.setAttribute('class', 'sb-selected');
-    for (const [x, y, width, height] of h.rects) {
+    g.setAttribute('class', className);
+    if (fill) g.setAttribute('fill', fill);
+    for (const [x, y, width, height] of rects) {
       const rect = document.createElementNS(svg.namespaceURI, 'rect');
       for (const [name, value] of Object.entries({ x, y, width, height })) rect.setAttribute(name, String(value));
       g.appendChild(rect);
     }
     return g;
-  });
-  svg.replaceChildren(...groups);
+  };
+  svg.replaceChildren(
+    ...highlights.map((h) => group(h.rects, h.id === selectedId ? 'sb-mark sb-selected' : 'sb-mark', colorById(h.color).css)),
+    ...(draft ? [group(draft.rects, 'sb-mark', colorById(draft.color).css)] : []),
+    ...found.map((m) => group(m.rects, m.current ? 'sb-current' : m.similar ? 'sb-similar' : 'sb-found')),
+  );
 }

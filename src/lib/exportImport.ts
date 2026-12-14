@@ -8,7 +8,7 @@ export async function exportBook(id: string) {
   const pages = await getBookPages(id);
   const zip = new JSZip();
   zip.file('book.json', JSON.stringify({ format: 'studybook', version: 1, book }, null, 2));
-  zip.file('pages.json', JSON.stringify(pages.map(({ index, chapterIndex, width, height, text, words, highlights, blob }) => ({ index, chapterIndex, width, height, text, words, highlights, type: blob.type }))));
+  zip.file('pages.json', JSON.stringify(pages.map(({ index, chapterIndex, width, height, text, words, wordTexts, highlights, blob }) => ({ index, chapterIndex, width, height, text, words, wordTexts, highlights, type: blob.type }))));
   for (const p of pages) zip.file(`pages/${String(p.index).padStart(5, '0')}`, p.blob);
   const blob = await zip.generateAsync({ type: 'blob', compression: 'STORE' });
   const a = document.createElement('a');
@@ -30,7 +30,7 @@ export async function importBook(file: File): Promise<string> {
   for (const p of list) {
     const data = await zip.file(`pages/${String(p.index).padStart(5, '0')}`)?.async('blob');
     if (!data) throw new Error(`Page ${p.index + 1} is missing from the file.`);
-    records.push({ bookId: book.id, index: p.index, chapterIndex: p.chapterIndex, width: p.width, height: p.height, text: p.text, words: p.words, highlights: p.highlights, blob: new Blob([data], { type: p.type || 'image/webp' }) });
+    records.push({ bookId: book.id, index: p.index, chapterIndex: p.chapterIndex, width: p.width, height: p.height, text: p.text, words: p.words, wordTexts: p.wordTexts, highlights: p.highlights, blob: new Blob([data], { type: p.type || 'image/webp' }) });
   }
   await db.transaction('rw', db.books, db.pages, async () => {
     await db.pages.bulkAdd(records);

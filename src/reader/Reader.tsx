@@ -7,10 +7,13 @@ import { drawHighlights, makeLeafElement } from './leaves';
 import { useHandGestures } from '../gestures/useHandGestures';
 import type { GestureCommand } from '../gestures/gestureEngine';
 import { useReadAloud } from '../voice/useReadAloud';
+import { prepareOlderPages } from '../find/olderPages';
+import { useFind } from '../find/useFind';
 import { colorById } from '../highlight/colors';
 import { highlightAt, selectBetween, type Box } from '../highlight/select';
 import { loadWords, useHighlights } from '../highlight/useHighlights';
 import CameraPreview from './CameraPreview';
+import FindBar from './FindBar';
 import HighlightBar from './HighlightBar';
 import HighlightLayer, { type Spot } from './HighlightLayer';
 import HelpDialog from './HelpDialog';
@@ -28,7 +31,9 @@ export default function Reader({ bookId }: { bookId: string }) {
     (async () => {
       const book = await db.books.get(bookId);
       if (!book) return setData('missing');
-      setData({ book, pages: await getBookPages(bookId) });
+      const pages = await getBookPages(bookId);
+      prepareOlderPages(book, pages);
+      setData({ book, pages });
     })();
   }, [bookId]);
 
@@ -159,27 +164,6 @@ function ReaderView({ book, pages }: { book: Book; pages: PageRecord[] }) {
     flipRef.current?.update();
   }, [size]);
 
-  /* ---------- Lazy-load page images around the current page, free far-away ones ---------- */
-  useEffect(() => {
-    leaves.forEach((leaf, i) => {
-      if (leaf.type !== 'content') return;
-      const img = leafEls.current[i]?.querySelector('img');
-      if (!img) return;
-      const map = urls.current;
-      if (i >= current - PRELOAD_BEHIND && i <= current + PRELOAD_AHEAD) {
-        if (!map.has(i)) {
-          const url = URL.createObjectURL(pages[leaf.pageIndex].blob);
-          map.set(i, url);
-          img.src = url;
-        }
-      } else if (Math.abs(i - current) > KEEP_RADIUS && map.has(i)) {
-        URL.revokeObjectURL(map.get(i)!);
-        map.delete(i);
-        img.removeAttribute('src');
-      }
-    });
-  }, [current, leaves, pages]);
-
   /* ---------- Remember the reading position ---------- */
   useEffect(() => {
     const t = setTimeout(() => db.books.update(book.id, { lastPage: current, updatedAt: Date.now() }), 400);
@@ -269,6 +253,44 @@ function ReaderView({ book, pages }: { book: Book; pages: PageRecord[] }) {
     v.toggle();
   }, [toggleAutoplay, showToast]);
 
+  /** Nothing may turn the page while the reader marks text or looks for it. */
+  const holdStill = useCallback(() => {
+    setPlaying(false);
+    if (voiceRef.current.status === 'playing') voiceRef.current.toggle();
+  }, []);
+
+  /* ---------- Find ---------- */
+  const find = useFind({ leaves, pages, leafEls, current, visibleLeaves, showLeaf });
+  const findRef = useRef(find);
+  findRef.current = find;
+  const openFind = useCallback(() => {
+    setShowHelp(false);
+    holdStill();
+    findRef.current.show();
+  }, [holdStill]);
+
+  /* ---------- Lazy-load page images around the current page, free far-away ones ---------- */
+  const foundLeaf = find.at?.leaf ?? current;
+  useEffect(() => {
+    leaves.forEach((leaf, i) => {
+      if (leaf.type !== 'content') return;
+      const img = leafEls.current[i]?.querySelector('img');
+      if (!img) return;
+      const map = urls.current;
+      if ((i >= current - PRELOAD_BEHIND && i <= current + PRELOAD_AHEAD) || Math.abs(i - foundLeaf) <= 1) {
+        if (!map.has(i)) {
+          const url = URL.createObjectURL(pages[leaf.pageIndex].blob);
+          map.set(i, url);
+          img.src = url;
+        }
+      } else if (Math.abs(i - current) > KEEP_RADIUS && map.has(i)) {
+        URL.revokeObjectURL(map.get(i)!);
+        map.delete(i);
+        img.removeAttribute('src');
+      }
+    });
+  }, [current, foundLeaf, leaves, pages]);
+
   /* ---------- Highlighting ---------- */
   const [marking, setMarking] = useState(false);
   const [color, setColor] = useState(() => colorById(localStorage.getItem('sb.highlight')).id as string);
@@ -280,13 +302,11 @@ function ReaderView({ book, pages }: { book: Book; pages: PageRecord[] }) {
   const selectedHighlight = selected && byPage[selected.page].find((h) => h.id === selected.id);
 
   const toggleMarking = useCallback(() => {
-    // Nothing may turn the page while the reader is marking text.
-    setPlaying(false);
-    if (!marking && voiceRef.current.status === 'playing') voiceRef.current.toggle();
+    if (!marking) holdStill();
     setSelected(null);
     setDraft(null);
     setMarking(!marking);
-  }, [marking]);
+  }, [marking, holdStill]);
 
   // The flipbook folds any page corner the mouse comes near, even when a layer lies over the book.
   const cornersFold = !marking && zoom.s === 1;
@@ -305,12 +325,31 @@ function ReaderView({ book, pages }: { book: Book; pages: PageRecord[] }) {
   useEffect(() => {
     leaves.forEach((l, i) => {
       if (l.type !== 'content') return;
-      const key = [byPage[l.pageIndex], selected?.page === l.pageIndex ? selected.id : null, draft?.page === l.pageIndex ? draft : null, draft?.page === l.pageIndex ? color : null];
+      const key = [byPage[l.pageIndex], selected?.page === l.pageIndex ? selected.id : null, draft?.page === l.pageIndex ? draft : null, draft?.page === l.pageIndex ? color : null, find.marks.get(i)];
       if (drawn.current[i]?.every((v, k) => v === key[k])) return;
       drawn.current[i] = key;
-      drawHighlights(leafEls.current[i], byPage[l.pageIndex], key[1] as string | null, key[2] ? { color, rects: draft!.rects } : null);
+      drawHighlights(leafEls.current[i], byPage[l.pageIndex], key[1] as string | null, key[2] ? { color, rects: draft!.rects } : null, find.marks.get(i) ?? []);
     });
-  }, [leaves, byPage, selected, draft, color]);
+  }, [leaves, byPage, selected, draft, color, find.marks]);
+
+  // While zoomed in, bring the found word into view.
+  useEffect(() => {
+    if (!find.at || zoomRef.current.s === 1 || !visibleLeaves().includes(find.at.leaf)) return;
+    // On a page with real text, it's the browser that marks it.
+    const marked = [...(CSS.highlights?.get('sb-current') ?? [])] as Range[];
+    const word = leafEls.current[find.at.leaf].querySelector('.sb-current') ?? marked[0];
+    if (!word) return;
+    const stage = stageRef.current!.getBoundingClientRect();
+    const sheet = hostRef.current!.parentElement!.getBoundingClientRect();
+    const r = word.getBoundingClientRect();
+    const scale = sheet.width / sizeRef.current.w; // may still be growing
+    const x = (r.left + r.width / 2 - sheet.left - sheet.width / 2) / scale;
+    const y = (r.top + r.height / 2 - sheet.top - sheet.height / 2) / scale;
+    setZoom((z) => {
+      const inView = Math.abs(z.x + x * z.s) < 0.35 * stage.width && Math.abs(z.y + y * z.s) < 0.35 * stage.height;
+      return inView ? z : clampZoom({ s: z.s, x: -x * z.s, y: -y * z.s });
+    });
+  }, [find.at, current, visibleLeaves, clampZoom]);
 
   // Get the words of the pages on screen ready; scans and older books take a few seconds.
   useEffect(() => {
@@ -385,9 +424,21 @@ function ReaderView({ book, pages }: { book: Book; pages: PageRecord[] }) {
   /* ---------- Keyboard ---------- */
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement)?.matches?.('input, select, textarea')) return;
       const k = e.key;
-      if (marking && (e.ctrlKey || e.metaKey) && !e.shiftKey && k.toLowerCase() === 'z') {
+      const ctrl = e.ctrlKey || e.metaKey;
+      const { open, next: nextMatch, prev: prevMatch, close } = findRef.current;
+      // In place of the browser's own search, which sees no text in the page pictures.
+      if ((ctrl && !e.shiftKey && !e.altKey && k.toLowerCase() === 'f') || (k === 'F3' && !open)) {
+        openFind();
+        return e.preventDefault();
+      }
+      if (open && (k === 'F3' || (ctrl && k.toLowerCase() === 'g'))) {
+        if (e.shiftKey) prevMatch();
+        else nextMatch();
+        return e.preventDefault();
+      }
+      if ((e.target as HTMLElement)?.matches?.('input, select, textarea')) return;
+      if (marking && ctrl && !e.shiftKey && k.toLowerCase() === 'z') {
         undo();
         return e.preventDefault();
       }
@@ -397,17 +448,18 @@ function ReaderView({ book, pages }: { book: Book; pages: PageRecord[] }) {
       else if (k === '-' || k === '_') zoomBy(0.8);
       else if (k === '0') resetZoom();
       else if (k === ' ') playPause();
-      else if (k.toLowerCase() === 'r' && !e.ctrlKey && !e.metaKey && !e.altKey) toggleVoice();
-      else if (k.toLowerCase() === 'h' && !e.ctrlKey && !e.metaKey && !e.altKey) toggleMarking();
+      else if (k.toLowerCase() === 'r' && !ctrl && !e.altKey) toggleVoice();
+      else if (k.toLowerCase() === 'h' && !ctrl && !e.altKey) toggleMarking();
       else if (selected && (k === 'Delete' || k === 'Backspace')) deleteSelected();
       else if (k === 'Home') jump(0);
       else if (k === 'End') jump(leaves.length - 1);
-      else if (k.toLowerCase() === 'g') setGesturesOn((g) => !g);
-      else if (k.toLowerCase() === 'f') toggleFullscreen();
+      else if (k.toLowerCase() === 'g' && !ctrl && !e.altKey) setGesturesOn((g) => !g);
+      else if (k.toLowerCase() === 'f' && !ctrl && !e.altKey) toggleFullscreen();
       else if (k === '?') setShowHelp((h) => !h);
       else if (k === 'Escape') {
         if (showHelp) setShowHelp(false);
         else if (selected) setSelected(null);
+        else if (open) close();
         else if (marking) toggleMarking();
       }
       else return;
@@ -415,7 +467,7 @@ function ReaderView({ book, pages }: { book: Book; pages: PageRecord[] }) {
     };
     addEventListener('keydown', onKey);
     return () => removeEventListener('keydown', onKey);
-  }, [next, prev, zoomBy, resetZoom, playPause, toggleVoice, jump, leaves.length, toggleFullscreen, toggleMarking, deleteSelected, undo, marking, selected, showHelp]);
+  }, [next, prev, zoomBy, resetZoom, playPause, toggleVoice, jump, leaves.length, toggleFullscreen, toggleMarking, deleteSelected, undo, openFind, marking, selected, showHelp]);
 
   /* ---------- Hand gestures ---------- */
   const onGesture = useCallback(
@@ -464,6 +516,14 @@ function ReaderView({ book, pages }: { book: Book; pages: PageRecord[] }) {
       🔊
     </Btn>
   );
+  const findButton = (
+    <Btn onClick={find.open ? find.close : openFind} title="Find (Ctrl+F)" active={find.open}>
+      <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
+        <circle cx="6.5" cy="6.5" r="4.5" />
+        <path d="m10 10 4 4" />
+      </svg>
+    </Btn>
+  );
   const markButton = (
     <Btn onClick={toggleMarking} title="Highlight text (H)" active={marking}>
       🖍
@@ -473,7 +533,7 @@ function ReaderView({ book, pages }: { book: Book; pages: PageRecord[] }) {
   return (
     <div className="h-full flex flex-col bg-[radial-gradient(ellipse_at_center,#25224a_0%,#0f0e1a_70%)] select-none">
       {/* Top bar */}
-      <header className="flex items-center gap-2 px-3 py-2 border-b border-white/10 bg-black/20 text-sm">
+      <header className="flex items-center gap-1 sm:gap-2 px-2 sm:px-3 py-2 border-b border-white/10 bg-black/20 text-sm">
         <Btn onClick={() => navigate('/')} title="Back to library">
           ←
         </Btn>
@@ -530,6 +590,7 @@ function ReaderView({ book, pages }: { book: Book; pages: PageRecord[] }) {
 
         {/* Phones have no room for these here: there they're in the bottom bar. */}
         <div className="hidden sm:flex gap-2">
+          {findButton}
           {markButton}
           {voiceButton}
         </div>
@@ -555,6 +616,8 @@ function ReaderView({ book, pages }: { book: Book; pages: PageRecord[] }) {
         )}
       </div>
       <style>{`@keyframes sb-countdown { from { width: 0 } to { width: 100% } }`}</style>
+
+      {find.open && <FindBar find={find} />}
 
       {/* Stage */}
       <div ref={stageRef} className="relative flex-1 overflow-hidden grid place-items-center" onWheel={onWheel}>
@@ -648,6 +711,7 @@ function ReaderView({ book, pages }: { book: Book; pages: PageRecord[] }) {
       {/* Bottom bar */}
       <footer className="flex items-center gap-3 px-4 py-2 border-t border-white/10 bg-black/20 text-xs text-slate-400">
         <div className="sm:hidden flex gap-2 text-sm text-slate-100">
+          {findButton}
           {markButton}
           {voiceButton}
         </div>

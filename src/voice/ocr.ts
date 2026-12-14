@@ -4,7 +4,8 @@
  */
 import type { Worker } from 'tesseract.js';
 import { db, type PageRecord } from '../db/db';
-import { ocrToText, ocrToWords } from './ocrText';
+import { packWords } from '../highlight/select';
+import { moveWords, ocrToText, ocrToWords, readBoxes } from './ocrText';
 
 const BASE = import.meta.env.BASE_URL;
 let workerPromise: Promise<Worker> | null = null;
@@ -32,16 +33,30 @@ function loadRecognizer() {
   return workerPromise;
 }
 
+const running = new WeakMap<PageRecord, Promise<void>>();
+
 /**
- * Finds the text of a page and where its words are, and keeps them for next time.
- * Text that was read from the original file is better, so it is never replaced.
+ * Finds the text of a page and its words, and keeps them for next time.
+ * What was read from the original file is better, so it is never replaced.
  */
-export async function recognizePage(page: PageRecord): Promise<void> {
+export function recognizePage(page: PageRecord): Promise<void> {
+  // The voice, the highlighter and Find may all need the same page at the same time.
+  let job = running.get(page);
+  if (!job) {
+    job = recognize(page).finally(() => running.delete(page));
+    running.set(page, job);
+  }
+  return job;
+}
+
+async function recognize(page: PageRecord) {
   const worker = await loadRecognizer();
   const { data } = await worker.recognize(page.blob, { rotateAuto: true }, { text: false, blocks: true });
   const blocks = data.blocks ?? [];
+  const found = ocrToWords(blocks, page.width, page.height, data.rotateRadians ?? 0);
   page.text ??= ocrToText(blocks, page.width, page.height);
-  page.words ??= ocrToWords(blocks, page.width, page.height, data.rotateRadians ?? 0);
-  // Reading and highlighting go on even if this can't be saved.
-  db.pages.update(page.id!, { text: page.text, words: page.words }).catch(() => {});
+  if (page.words) page.wordTexts ??= readBoxes(page.words, found);
+  else Object.assign(page, packWords(page.nearWords ? moveWords(page.nearWords, found) : found));
+  // Everything goes on even if this can't be saved.
+  db.pages.update(page.id!, { text: page.text, words: page.words, wordTexts: page.wordTexts }).catch(() => {});
 }

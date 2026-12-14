@@ -1,4 +1,5 @@
 import JSZip from 'jszip';
+import { packWords } from '../highlight/select';
 import { canvasToPage, createStage, nextFrame } from './canvas';
 import { joinText, slideText, wordBoxes } from './pageText';
 import { fitSlideText, renderPptxToHtml } from './pptxRender';
@@ -32,7 +33,7 @@ async function renderSlides(buf: ArrayBuffer, onProgress?: ProgressFn) {
       // Slides paint their own background; don't let the snapshot override it.
       const canvas = await snapshot(slides[i], TARGET_WIDTH / SLIDE_WIDTH, null);
       const text = slideText(slides[i]);
-      pages.push({ ...(await canvasToPage(canvas)), text, words: text ? wordBoxes(slides[i]) : undefined });
+      pages.push({ ...(await canvasToPage(canvas)), text, ...(text ? packWords(wordBoxes(slides[i])) : {}) });
     } finally {
       stage.remove();
     }

@@ -1,5 +1,6 @@
 import * as pdfjs from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import { packWords } from '../highlight/select';
 import { canvasToPage, nextFrame } from './canvas';
 import type { PageLines } from './paragraphs';
 import { pdfPagesToText, toLines, toWordBoxes, type PdfFragment } from './pdfText';
@@ -30,7 +31,7 @@ export async function renderPdf(file: Blob, onProgress?: ProgressFn): Promise<Re
       await page.render({ canvas, canvasContext: ctx, viewport }).promise;
       const fragments = await readFragments(page, base);
       const measure = (text: string) => ctx.measureText(text).width;
-      pages.push({ ...(await canvasToPage(canvas)), words: toWordBoxes(fragments, base.width, base.height, measure) });
+      pages.push({ ...(await canvasToPage(canvas)), ...packWords(toWordBoxes(fragments, base.width, base.height, measure)) });
       texts.push({ lines: toLines(fragments), width: base.width, height: base.height });
       page.cleanup();
       onProgress?.(i, doc.numPages);
@@ -42,7 +43,7 @@ export async function renderPdf(file: Blob, onProgress?: ProgressFn): Promise<Re
   // Needs all pages at once, to leave out headers and footers that repeat on every page.
   pdfPagesToText(texts).forEach((text, i) => {
     pages[i].text = text;
-    if (text === undefined) pages[i].words = undefined; // a scan: both come from its picture later
+    if (text === undefined) pages[i].words = pages[i].wordTexts = undefined; // a scan: all of it comes from its picture later
   });
   return pages;
 }

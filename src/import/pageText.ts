@@ -1,5 +1,5 @@
 /** Collects the text of rendered pages (Word, PowerPoint), to read it aloud and highlight it later. */
-import { roundBox, type Box } from '../highlight/select';
+import type { Word } from '../highlight/select';
 
 export interface TextBlock {
   el: HTMLElement;
@@ -35,29 +35,40 @@ export function slideText(slide: HTMLElement): string | undefined {
   return joinText([...titles, ...others].flatMap(textBlocks).map((b) => b.text));
 }
 
-/** Where the words of a rendered page are, as fractions of its size. */
-export function wordBoxes(root: HTMLElement): Box[] {
+/** The words of a rendered page and where they are, as fractions of its size. */
+export function wordBoxes(root: HTMLElement): Word[] {
   const page = root.getBoundingClientRect();
-  const out: Box[] = [];
+  const out: Word[] = [];
   const range = document.createRange();
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   let open: DOMRect | null = null; // the last piece, when it may go on in the next element
+  let paragraph: Element | null | undefined = null;
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     const text = node.nodeValue ?? '';
     if (node.parentElement?.closest('style, script')) continue;
+    const within = node.parentElement?.closest('p, [data-paragraph]');
+    if (within !== paragraph) open = null; // the cells of a table may touch
+    paragraph = within;
     for (const m of text.matchAll(/\S+/g)) {
       range.setStart(node, m.index);
       range.setEnd(node, m.index + m[0].length);
+      let word = m[0]; // goes to the first box, when the word is spread over two lines
       for (const r of range.getClientRects()) {
         if (r.width < 1 || r.height < 1) continue;
         const last = out[out.length - 1];
         if (open && Math.abs(open.right - r.left) < 1 && Math.abs(open.bottom - r.bottom) < 0.5 * r.height) {
-          last[2] = (r.right - page.left) / page.width - last[0]; // partly bold or colored words
-        } else out.push([(r.left - page.left) / page.width, (r.top - page.top) / page.height, r.width / page.width, r.height / page.height]);
+          last.box[2] = (r.right - page.left) / page.width - last.box[0]; // partly bold or colored words
+          last.text += word;
+        } else
+          out.push({
+            box: [(r.left - page.left) / page.width, (r.top - page.top) / page.height, r.width / page.width, r.height / page.height],
+            text: word,
+          });
+        word = '';
         open = r;
       }
     }
     if (/\s$/.test(text)) open = null;
   }
-  return out.map(roundBox);
+  return out;
 }

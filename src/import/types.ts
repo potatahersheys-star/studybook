@@ -8,6 +8,8 @@ export interface RenderedPage {
   text?: string;
   /** For highlighting: where the words are, in reading order. */
   words?: Box[];
+  /** For finding them: the words themselves. */
+  wordTexts?: string[];
 }
 
 export type ProgressFn = (done: number, total: number) => void;
