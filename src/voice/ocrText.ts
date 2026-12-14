@@ -1,0 +1,69 @@
+/** Turns raw text recognition results into readable text. Pure logic, no DOM. */
+import type { Block, Line as OcrLine, Word } from 'tesseract.js';
+import { CELL_GAP, dropHeadersAndFooters, LIST_NUMBER, toParagraphs, type Line } from '../import/paragraphs';
+
+/*
+ * Confidence goes from 0 to 100. In tests with poor scans, lines above 70 were mostly right and
+ * lines below 60 mostly wrong. Drawings, shadows and textures never gave a word above 80.
+ */
+const READABLE = 70;
+const CERTAIN = 85;
+
+/** Ordinary spelling: "idea", "Key", "DNA", "cell's", "(green)," … */
+const SPELLED = /^["“(]*(?:\p{Lu}?\p{Ll}+|\p{Lu}+)(?:['’-]\p{L}+)*["”).,:;!?]*$/u;
+const SHORT_WORD = /^(?:a|i|am|an|as|at|be|by|do|he|if|in|is|it|me|my|no|of|on|or|so|to|up|us|we)$/i;
+/** What •, ○, ■ and ✓ are often mistaken for. */
+const BULLET_LETTERS = /^(?:[eo0Om+]{1,2}|[vVy]{1,2}['"’”/]*)$/;
+
+export function ocrToText(blocks: Block[], width: number, height: number): string {
+  const found = blocks.flatMap((b) => b.paragraphs.flatMap((p) => p.lines));
+  // Without a single clear word this is a picture, not a page of text.
+  if (!found.some((l) => l.words.some((w) => w.confidence >= CERTAIN && /\p{L}{3}/u.test(w.text)))) return '';
+  const [page] = dropHeadersAndFooters([{ lines: found.flatMap(readLine), width, height }]);
+  return toParagraphs(page).join('\n');
+}
+
+const letters = (words: Word[]) => words.reduce((n, w) => n + (w.text.match(/[\p{L}\p{N}]/gu)?.length ?? 0), 0);
+
+/** Returns the line, or nothing when it's unreadable or part of a drawing. */
+function readLine(line: OcrLine): Line[] {
+  const size = line.rowAttributes.rowHeight || line.bbox.y1 - line.bbox.y0;
+  const all = line.words.filter((w) => w.text.trim());
+  const listItem = startsWithBullet(all, size);
+  const words = all.slice(listItem ? 1 : 0).filter((w) => /[\p{L}\p{N}&+=%–—-]/u.test(w.text));
+  const count = letters(words);
+  if (count < 3) return [];
+
+  const confidence = words.reduce((sum, w) => sum + w.confidence * letters([w]), 0) / count;
+  if (confidence < READABLE) {
+    // A misread bullet makes the recognizer doubt the whole line, even when the words are right.
+    const real = words.filter((w) => SPELLED.test(w.text) && /\p{L}{3}/u.test(w.text) && /[aeiouy]/i.test(w.text));
+    const short = words.filter((w) => SHORT_WORD.test(w.text));
+    if (!listItem || letters(real) < 5 || letters(real) + letters(short) < 0.75 * count) return [];
+  } else if (confidence < CERTAIN && count < 5) return [];
+
+  const kept = words.filter((w) => w.confidence >= 50 || /\p{L}{3}|\d/u.test(w.text) || SHORT_WORD.test(w.text));
+  if (!kept.length) return [];
+  let text = kept[0].text;
+  let cells = false;
+  for (let i = 1; i < kept.length; i++) {
+    const wide = kept[i].bbox.x0 - kept[i - 1].bbox.x1 > CELL_GAP * size;
+    cells ||= wide;
+    text += (wide && !/[.,:;!?]$/.test(text) ? ', ' : ' ') + kept[i].text;
+  }
+  text = text.replace(/^(\d{1,2}[.)])(?=\p{L})/u, '$1 ');
+  return [{ text, x: kept[0].bbox.x0, right: kept[kept.length - 1].bbox.x1, y: line.baseline.y0, size, listItem, cells }];
+}
+
+function startsWithBullet(words: Word[], size: number): boolean {
+  if (words.length < 2) return false;
+  const { text, confidence } = words[0];
+  if (text.length > 3 || LIST_NUMBER.test(text)) return false;
+  if (/^[^\p{L}\p{N}=+±("“$€£#]+$/u.test(text)) return true; // "—", ">", "«" …
+  // The space after a bullet is wider than the spaces between the words.
+  const gaps = words.slice(1).map((w, i) => w.bbox.x0 - words[i].bbox.x1);
+  const usual = gaps.slice(1).sort((a, b) => a - b)[Math.floor((gaps.length - 1) / 2)] ?? 0;
+  const wide = gaps[0] > 0.5 * size && gaps[0] > 1.3 * usual && gaps[0] < CELL_GAP * size;
+  if (wide) return BULLET_LETTERS.test(text) || confidence < 50;
+  return confidence < 50 && text.length <= 2 && !/\d/.test(text) && !SHORT_WORD.test(text);
+}
